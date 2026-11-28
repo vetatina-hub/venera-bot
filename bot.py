@@ -31,15 +31,15 @@ LINK_GROUP_WA = "https://chat.whatsapp.com/JdXSf1uFlpwJZwUWBv8GbR"
 LINK_KVANT = "https://vetatina-hub.github.io/kvantoviy-vzlet/"
 LINK_ALKHIM = "https://vetatina-hub.github.io/alkhimiya-deneg/"
 LINK_VENERA = "https://t.me/vetatina"
-LINK_KASPI_MONEY = "https://pay.kaspi.kz/pay/pyquwzeb"  # оплата Денежного взлёта, 4 990 ₸
+LINK_KASPI_MONEY = "https://pay.kaspi.kz/pay/pyquwzeb"  # оплата Денежного взлёта, 9 900 ₸
 
 # ===== ТЕКСТЫ ТРЁХ ПУТЕЙ ПОСЛЕ РЕЗУЛЬТАТА (можно править прямо здесь) =====
 PATHS_TEXT = (
     "🌿 А что дальше?\n\n"
     "Вот три пути. Выбери тот, что откликается:\n\n"
-    "💰 Денежный взлёт — 4 990 ₸\n"
+    "💰 Денежный взлёт — 9 900 ₸\n"
     "Курс по финансовой грамотности: от финансового хаоса к ясности и контролю. "
-    "Больше 20 уроков с заданиями: наводишь порядок в долгах, доходах и расходах "
+    "23 урока с заданиями: наводишь порядок в долгах, доходах и расходах "
     "и находишь свои идеи роста дохода — самостоятельно, в своём темпе.\n\n"
     "🎯 Индивидуальный разбор — 35 000 ₸\n"
     "Личная работа с Венерой над одним твоим запросом. Мы находим корень блока — ту точку "
@@ -53,9 +53,9 @@ PATHS_TEXT = (
 )
 
 TEXT_MONEY = (
-    "💰 Денежный взлёт — 4 990 ₸ · доступ 2 недели\n\n"
+    "💰 Денежный взлёт — 9 900 ₸ · доступ 2 недели\n\n"
     "Курс по финансовой грамотности: от финансового хаоса к ясности, порядку и контролю. "
-    "Больше 20 уроков с заданиями — каждый урок опирается на предыдущий.\n\n"
+    "23 урока с заданиями — каждый урок опирается на предыдущий.\n\n"
     "Что внутри:\n"
     "• честный список долгов и как договориться и с теми, кому ты должна, и с теми, кто должен тебе;\n"
     "• план закрытия долгов «от мелкого к крупному» и система накопления;\n"
@@ -585,7 +585,7 @@ DAY2_CHECKIN = (
 
 DAY3_MONEY_SOFT = (
     "Если хочется навести порядок в деньгах на практике, есть курс по финансовой "
-    "грамотности «Денежный взлёт» — 4 990 ₸. В нём уроки с заданиями про долги, доходы и "
+    "грамотности «Денежный взлёт» — 9 900 ₸. В нём уроки с заданиями про долги, доходы и "
     "расходы, идеи роста дохода и медитации. Проходишь сама, в своём темпе.\n\n"
     "А если хочется увидеть, что стоит именно за твоей ситуацией, есть бесплатная "
     "диагностика. Или просто загляни в Пространство трансформации 👇"
@@ -612,7 +612,7 @@ async def send_day_message(bot, chat_id: int, day: int):
                 text=DAY2_CHECKIN,
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("🔎 Пройти тест про деньги", callback_data="ml_start")],
-                    [InlineKeyboardButton("💰 Денежный взлёт — 4 990 ₸", callback_data="path_money")],
+                    [InlineKeyboardButton("💰 Денежный взлёт — 9 900 ₸", callback_data="path_money")],
                     [InlineKeyboardButton("🔎 Записаться на диагностику", callback_data="diag_signup")],
                     [InlineKeyboardButton("🌀 Пространство в Telegram", url=LINK_GROUP)],
                 ])
@@ -633,7 +633,7 @@ async def send_day_message(bot, chat_id: int, day: int):
                 chat_id=chat_id,
                 text=DAY3_MONEY_SOFT,
                 reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("💰 Денежный взлёт — 4 990 ₸", callback_data="path_money")],
+                    [InlineKeyboardButton("💰 Денежный взлёт — 9 900 ₸", callback_data="path_money")],
                     [InlineKeyboardButton("🔎 Записаться на диагностику", callback_data="diag_signup")],
                     [InlineKeyboardButton("🌀 Пространство в Telegram", url=LINK_GROUP)],
                 ])
@@ -784,7 +784,7 @@ async def q6(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def paths_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💰 Денежный взлёт — 4 990 ₸", callback_data="path_money")],
+        [InlineKeyboardButton("💰 Денежный взлёт — 9 900 ₸", callback_data="path_money")],
         [InlineKeyboardButton("🎯 Индивидуальный разбор — 35 000 ₸", callback_data="path_razbor")],
         [InlineKeyboardButton("🌀 Пространство — бесплатно", callback_data="path_space")],
     ])
@@ -1665,12 +1665,12 @@ async def want_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         what, label = "Денежный взлёт", "Денежный взлёт"
         text = (
             "Отлично! 💫\n\n"
-            "Стоимость Денежного взлёта — 4 990 ₸, доступ к курсу открывается на 2 недели.\n\n"
-            "Нажми кнопку «Оплатить», в Kaspi введи сумму 4 990 и подтверди оплату. "
+            "Стоимость Денежного взлёта — 9 900 ₸, доступ к курсу открывается на 2 недели.\n\n"
+            "Нажми кнопку «Оплатить», в Kaspi введи сумму 9 900 и подтверди оплату. "
             "После оплаты напиши Венере, и она откроет тебе доступ к курсу."
         )
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("💳 Оплатить 4 990 ₸ (Kaspi)", url=LINK_KASPI_MONEY)],
+            [InlineKeyboardButton("💳 Оплатить 9 900 ₸ (Kaspi)", url=LINK_KASPI_MONEY)],
             [InlineKeyboardButton("💬 Написать Венере", url=LINK_VENERA)],
         ])
     else:
