@@ -2,6 +2,7 @@ import os
 import logging
 import asyncio
 import course
+import game_chain
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime, timedelta, timezone
@@ -672,7 +673,10 @@ async def scheduler_loop(bot):
                     rows = cur.fetchall()
 
                 for row in rows:
-                    await send_day_message(bot, row["chat_id"], row["day"])
+                    if row["day"] >= game_chain.FIRST:
+                        await game_chain.send_chain_message(bot, row["chat_id"], row["day"])
+                    else:
+                        await send_day_message(bot, row["chat_id"], row["day"])
                     with conn.cursor() as cur2:
                         cur2.execute(
                             "UPDATE scheduled_messages SET sent = TRUE WHERE id = %s",
@@ -718,6 +722,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     args = context.args
     chat_id = update.effective_chat.id
     src = args[0] if args and args[0] in ("reels", "ads", "dengi") else "organic"
+    if args and args[0].startswith("g_"):
+        set_source(chat_id, "game")
+        await game_chain.start_from_game(update, context, args[0][2:], GC_DEPS)
+        return ConversationHandler.END
     set_source(chat_id, src)
     log_event(chat_id, "start")
     if args and args[0] == "dengi":
@@ -1784,8 +1792,14 @@ def ut_register(app):
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ut_free_text), group=5)
 
 
+GC_DEPS = None
+
+
 def main():
+    global GC_DEPS
     init_db()
+    game_chain.init_tables(get_conn)
+    GC_DEPS = (get_conn, notify_admin, who, log_event)
     app = Application.builder().token(TELEGRAM_TOKEN).build()
 
     conv = ConversationHandler(
@@ -1802,6 +1816,10 @@ def main():
         fallbacks=[CommandHandler("start", start)],
     )
     app.add_handler(conv)
+
+    # Цепочка после игры «Своё место» (game_chain.py)
+    for h in game_chain.make_handlers(GC_DEPS):
+        app.add_handler(h)
 
     # Кнопки «Денежный взлёт / Разбор / Пространство»
     app.add_handler(CallbackQueryHandler(path_callback, pattern="^path_(money|razbor|space)$"))
