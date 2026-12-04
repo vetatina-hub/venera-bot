@@ -3,6 +3,11 @@ import logging
 import asyncio
 import course
 import game_chain
+try:
+    import dv_access  # проверка кодов «Денежного Взлёта» (2 устройства на код)
+except Exception as _e:  # если модуль не загрузился, бот всё равно работает
+    dv_access = None
+    logging.getLogger(__name__).error(f"dv_access не загружен: {_e}")
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime, timedelta, timezone
@@ -1834,7 +1839,16 @@ def main():
     # ✅ Курс «Квантовый взлёт» (весь код — в course.py)
     course.register(app)
 
+    # ✅ Коды «Денежного Взлёта»: /dvcode, /dv, /dvreset, /dvblock (весь код — в dv_access.py)
+    if dv_access:
+        dv_access.register(app, get_conn)
+
     async def on_startup(app):
+        if dv_access:
+            try:
+                await dv_access.start_server(app.bot, get_conn, notify_admin)
+            except Exception as e:
+                logger.error(f"Проверка кодов ДВ не запустилась: {e}")
         # Каждый запуск чистим меню команд во всех областях и языках,
         # чтобы не оставалось чужого текста, и ставим свой
         try:
