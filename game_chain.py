@@ -271,11 +271,24 @@ def _mark_paid(get_conn, chat_id):
 # ---------------------------------------------------------------- клавиатуры
 def _kb(m):
     if m.get("url"):
-        return InlineKeyboardMarkup([[InlineKeyboardButton(m.get("button", "Открыть"), url=m["url"])]])
+        return InlineKeyboardMarkup(_with_diag([[InlineKeyboardButton(m.get("button", "Открыть"), url=m["url"])]], m))
     rows = [[InlineKeyboardButton(m.get("button", "Оплатить"), url=T.get("kaspi_url"))]]
     if not m.get("no_paid_button"):
         rows.append([InlineKeyboardButton(T.get("paid_button", "Я оплатила"), url=T.get("paid_url"))])
-    return InlineKeyboardMarkup(rows)
+    return InlineKeyboardMarkup(_with_diag(rows, m))
+
+
+def _diag_row():
+    d = (T or {}).get("diagnostic") or {}
+    if d.get("button") and d.get("url"):
+        return [InlineKeyboardButton(d["button"], url=d["url"])]
+    return None
+
+
+def _with_diag(rows, m):
+    """Кнопка «Записаться на диагностику», если у сообщения стоит "diag": true."""
+    r = _diag_row() if m.get("diag") else None
+    return rows + [r] if r else rows
 
 
 # ---------------------------------------------------------------- вход из игры
@@ -328,6 +341,10 @@ async def start_from_game(update: Update, context: ContextTypes.DEFAULT_TYPE, co
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💬 WhatsApp Венеры", url=f"https://wa.me/{WA}")]]),
         )
         return
+    d = (T or {}).get("diagnostic") or {}
+    if d.get("after_transcript") and _diag_row():
+        await asyncio.sleep(1)
+        await update.message.reply_text(d["after_transcript"], reply_markup=InlineKeyboardMarkup([_diag_row()]))
     note = "" if T else "\n⚠️ texts.json не прочитан — цепочка не идёт, проверь файл."
     await notify_admin(context.bot, f"🎮 Пришёл из игры «Своё место» в бот\nКод: {code}\n" + who(user) + note)
 
