@@ -8,6 +8,11 @@ try:
 except Exception as _e:  # если модуль не загрузился, бот всё равно работает
     dv_access = None
     logging.getLogger(__name__).error(f"dv_access не загружен: {_e}")
+try:
+    import kv_track  # учёт оплат КВ: Старт 50 000, доплата, весь курс
+except Exception as _e:
+    kv_track = None
+    logging.getLogger(__name__).error(f"kv_track не загружен: {_e}")
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime, timedelta, timezone
@@ -1843,6 +1848,15 @@ def main():
     if dv_access:
         dv_access.register(app, get_conn)
 
+    # ✅ Учёт оплат КВ: /start50, /kvpaid, /kvfull, /kv (весь код — в kv_track.py)
+    kv_ok = False
+    if kv_track:
+        try:
+            kv_track.register(app, get_conn, notify_admin, log_event)
+            kv_ok = True
+        except Exception as e:
+            logger.error(f"Учёт оплат КВ не подключился: {e}")
+
     async def on_startup(app):
         if dv_access:
             try:
@@ -1869,6 +1883,8 @@ def main():
             logger.error(f"set_my_commands: {e}")
         asyncio.ensure_future(scheduler_loop(app.bot))
         asyncio.ensure_future(course.course_loop(app.bot))
+        if kv_ok:
+            asyncio.ensure_future(kv_track.kv_loop(app.bot))
         logger.info("✅ Планировщик запущен")
 
     app.post_init = on_startup
