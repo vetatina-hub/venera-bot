@@ -351,6 +351,37 @@ async def start_from_game(update: Update, context: ContextTypes.DEFAULT_TYPE, co
 
 # ---------------------------------------------------------------- отправка по расписанию
 _GET_CONN = None
+_LOG = None
+
+
+def funnel_lines(get_conn) -> list:
+    """Путь из игры для /stats: сколько людей дошло до каждого шага (всего)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT kind, COUNT(DISTINCT chat_id) AS n FROM events "
+                        "WHERE kind IN ('game_start','game_buy_click','game_paid','game_paid_admin') GROUP BY kind")
+            ev = {r["kind"]: r["n"] for r in cur.fetchall()}
+            # получили сообщение = оно ушло, и человек к этому времени не заблокировал бота
+            cur.execute("""
+                SELECT s.day, COUNT(DISTINCT s.chat_id) AS n FROM scheduled_messages s
+                JOIN game_players g ON g.chat_id = s.chat_id
+                WHERE s.sent = TRUE AND s.day BETWEEN %s AND %s
+                  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.chat_id = s.chat_id
+                                  AND e.kind = 'blocked' AND e.created_at <= s.send_at)
+                GROUP BY s.day""", (FIRST, LAST))
+            got = {r["day"]: r["n"] for r in cur.fetchall()}
+            cur.execute("SELECT COUNT(DISTINCT e.chat_id) AS n FROM events e JOIN game_players g ON g.chat_id = e.chat_id "
+                        "WHERE e.kind = 'blocked'")
+            blocked = cur.fetchone()["n"]
+    out = ["\n🎮 Путь из игры (всего, люди):", f"Пришли из игры в бот: {ev.get('game_start', 0)}"]
+    for day in sorted(CHAIN):
+        first = (CHAIN[day].get("text") or "").strip().split("\n")[0][:40]
+        out.append(f"Получили сообщение {day - 100} («{first}…»): {got.get(day, 0)}")
+    out += [f"Заблокировали бота: {blocked}",
+            f"Нажали «Я оплатила» в боте: {ev.get('game_paid', 0)}",
+            f"Отмечены оплатившими (/paid): {ev.get('game_paid_admin', 0)}",
+            "Кто именно и где остановился — команда /igroki"]
+    return out
 
 
 async def send_chain_message(bot, chat_id: int, day: int):
@@ -373,6 +404,8 @@ async def send_chain_message(bot, chat_id: int, day: int):
         logger.info(f"✅ Цепочка игры {day} → {chat_id}")
     except Exception as e:
         logger.error(f"❌ Цепочка игры {day} для {chat_id}: {e}")
+        if _LOG and ("blocked" in str(e).lower() or "forbidden" in str(e).lower()):
+            _LOG(chat_id, "blocked")  # человек заблокировал бота — дальше сообщения не дойдут
 
 
 # ---------------------------------------------------------------- команды и кнопки
@@ -382,9 +415,52 @@ def _is_admin(update: Update) -> bool:
 
 
 def make_handlers(deps):
-    global _GET_CONN
+    global _GET_CONN, _LOG
     get_conn, notify_admin, who, log_event = deps
     _GET_CONN = get_conn
+    _LOG = log_event
+
+    async def igroki_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """/igroki — только Венера: последние 30 человек из игры и где каждый остановился."""
+        if not _is_admin(update):
+            return
+        try:
+            with get_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("""
+                        SELECT g.chat_id, g.username, g.code, g.started_at, g.paid_at,
+                          (SELECT COUNT(*) FROM scheduled_messages s WHERE s.chat_id = g.chat_id
+                             AND s.sent = TRUE AND s.day BETWEEN %s AND %s) AS got,
+                          (SELECT MIN(e.created_at) FROM events e WHERE e.chat_id = g.chat_id
+                             AND e.kind = 'blocked') AS blocked_at,
+                          EXISTS (SELECT 1 FROM events e WHERE e.chat_id = g.chat_id
+                             AND e.kind = 'game_paid') AS said_paid
+                        FROM game_players g ORDER BY g.started_at DESC NULLS LAST LIMIT 30""", (FIRST, LAST))
+                    rows = cur.fetchall()
+        except Exception as e:
+            logger.error(f"/igroki: {e}")
+            await update.message.reply_text(f"Не получилось: {e}")
+            return
+        if not rows:
+            await update.message.reply_text("Из игры в бот пока никто не приходил.")
+            return
+        total = len(CHAIN)
+        lines = [f"🎮 Кто пришёл из игры (последние {len(rows)}, новые сверху)\n"]
+        for r in rows:
+            name = "@" + r["username"] if r["username"] else f"id {r['chat_id']}"
+            when = r["started_at"].astimezone(ASTANA).strftime("%d.%m %H:%M") if r["started_at"] else "—"
+            if r["paid_at"] and not r["said_paid"]:
+                st = "✅ отмечена оплатившей"
+            elif r["said_paid"]:
+                st = "💰 нажала «Я оплатила» — проверь чек"
+            elif r["blocked_at"]:
+                st = f"⛔ заблокировала бота {r['blocked_at'].astimezone(ASTANA).strftime('%d.%m')}"
+            elif r["got"] >= total:
+                st = f"цепочка закончилась ({total} из {total}), не купила"
+            else:
+                st = f"идёт цепочка: получила {r['got']} из {total}"
+            lines.append(f"{when} · {name} · {r['code'] or '—'}\n   {st}")
+        await update.message.reply_text("\n".join(lines)[:4000])
 
     async def paid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         """/paid <id или @username> — только Венера. Человеку ничего не отправляется."""
@@ -470,6 +546,7 @@ def make_handlers(deps):
     return [
         CommandHandler("paid", paid_cmd),
         CommandHandler("testreset", testreset_cmd),
+        CommandHandler("igroki", igroki_cmd),
         CallbackQueryHandler(on_buy, pattern="^gc_buy$"),
         CallbackQueryHandler(on_paid, pattern="^gc_paid$"),
     ]
