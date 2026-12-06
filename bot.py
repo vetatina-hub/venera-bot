@@ -657,6 +657,8 @@ async def send_day_message(bot, chat_id: int, day: int):
         logger.info(f"✅ Отправлено сообщение {day} → {chat_id}")
     except Exception as e:
         logger.error(f"❌ Ошибка отправки {day} для {chat_id}: {e}")
+        if "blocked" in str(e).lower() or "forbidden" in str(e).lower():
+            log_event(chat_id, "blocked")
 
 
 # ✅ Логирование file_id любого аудио/файла отправленного боту
@@ -1739,6 +1741,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ("diag", "Хотят диагностику"),
         ("want_money", "Хотят Денежный взлёт"),
         ("want_razbor", "Хотят разбор"),
+        ("blocked", "Заблокировали бота (с 07.12)"),
     ]
     try:
         with get_conn() as conn:
@@ -1773,7 +1776,12 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.append("\n🔗 Откуда пришли (всего): открыли / прошли тест / диагностика")
         for src, d in sorted(by_source.items(), key=lambda x: -x[1].get("start", 0)):
             lines.append(f"{names.get(src, src)}: {d.get('start', 0)} / {d.get('test_done', 0)} / {d.get('diag', 0)}")
-    await update.message.reply_text("\n".join(lines))
+    try:
+        lines += game_chain.funnel_lines(get_conn)
+    except Exception as e:
+        logger.error(f"stats game funnel: {e}")
+        lines.append("\n🎮 Путь из игры: не получилось посчитать (смотри логи)")
+    await update.message.reply_text("\n".join(lines)[:4000])
 
 
 async def ut_free_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
