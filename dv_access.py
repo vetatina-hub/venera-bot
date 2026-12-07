@@ -236,6 +236,11 @@ async def start_server(bot, get_conn, notify_admin):
     app.router.add_get("/health", health)
     app.router.add_post("/dv/check", check)
     app.router.add_route("OPTIONS", "/dv/check", options)
+    try:  # вход в «Квантовый Взлёт» — тот же сервер, адрес /kv/check
+        import kv_access
+        kv_access.add_routes(app, get_conn, notify_admin, bot)
+    except Exception as e:
+        logger.error(f"kv_access: {e}")
     _runner = web.AppRunner(app)
     await _runner.setup()
     port = int(os.environ.get("PORT", "8080"))
