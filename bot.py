@@ -1856,6 +1856,13 @@ def main():
     if dv_access:
         dv_access.register(app, get_conn)
 
+    # ✅ Вход в КВ по кодам: /kvstart, /kvcode, /kvup, /kvinfo, /kvreset, /kvblock (весь код — в kv_access.py)
+    try:
+        import kv_access
+        kv_access.register(app, get_conn)
+    except Exception as _e:
+        logger.error(f"kv_access не загружен: {_e}")
+
     # ✅ Учёт оплат КВ: /start50, /kvpaid, /kvfull, /kv (весь код — в kv_track.py)
     kv_ok = False
     if kv_track:
