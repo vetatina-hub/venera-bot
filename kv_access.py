@@ -16,9 +16,13 @@ kv_access.py — вход в «Квантовый Взлёт» по личном
     /kvinfo KV-XXXX  — кто и на скольких устройствах открыл код
     /kvreset KV-XXXX — освободить устройства (ученица сменила телефон)
     /kvblock KV-XXXX — закрыть доступ;  /kvunblock KV-XXXX — открыть снова
+    /kvdz            — все ученицы: сколько уроков прошли, когда заходили
+    /kvdz Имя | KV-XXXX — домашки и оцифровка ученицы одним файлом
+Домашки курс сохраняет сам: POST /kv/save и /kv/load (только с устройства, которое входило по этому коду).
 Команды /kv, /kvfull, /kvpaid, /kvdel, /start50 — это учёт оплат (kv_track.py), здесь их нет.
 """
 
+import io
 import os
 import json
 import time
@@ -94,6 +98,16 @@ def init_tables():
                 )
             """)
             cur.execute("CREATE TABLE IF NOT EXISTS kv_blocked (code_key TEXT PRIMARY KEY)")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS kv_progress (
+                    code_key TEXT PRIMARY KEY,
+                    data TEXT NOT NULL,
+                    ts BIGINT NOT NULL DEFAULT 0,
+                    done_n INTEGER NOT NULL DEFAULT 0,
+                    last_lesson TEXT,
+                    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+                )
+            """)
             conn.commit()
 
 
@@ -186,14 +200,111 @@ async def options(request):
     return _cors(request, web.Response(status=204))
 
 
+# ---------------------------------------------------------------- домашки и прогресс ученицы (08.12)
+MAX_DATA = 400_000  # символов JSON на одну ученицу (обычно меньше 100 КБ)
+
+
+def _lesson_key(x: str):
+    try:
+        a, b = str(x).split(".")
+        return (int(a), int(b))
+    except Exception:
+        return (0, 0)
+
+
+def _auth(code: str, dev: str):
+    """Код существует, не закрыт и это устройство уже входило по нему. Возвращает code_key или None."""
+    row = _find(code)
+    if not row or len(dev) < 8:
+        return None
+    with _get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM kv_blocked WHERE code_key = %s", (row["code_key"],))
+            if cur.fetchone():
+                return None
+            cur.execute("SELECT 1 FROM kv_devices WHERE code_key = %s AND device = %s", (row["code_key"], dev))
+            return row["code_key"] if cur.fetchone() else None
+
+
+async def _body(request):
+    try:
+        raw = await request.text()
+        if len(raw) > MAX_DATA + 2000:
+            return None
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
+async def save_progress(request):
+    """POST /kv/save {code, dev, data} — курс сам сохраняет ответы и оцифровку."""
+    def reply(data, status=200):
+        return _cors(request, web.json_response(data, status=status))
+    d = await _body(request)
+    if not isinstance(d, dict) or not isinstance(d.get("data"), dict):
+        return reply({"ok": False, "reason": "bad"}, 400)
+    try:
+        k = _auth(str(d.get("code") or "")[:40], str(d.get("dev") or "")[:80])
+        if not k:
+            return reply({"ok": False, "reason": "auth"}, 403)
+        data = d["data"]
+        data.pop("draft", None)
+        txt = json.dumps(data, ensure_ascii=False)
+        if len(txt) > MAX_DATA:
+            return reply({"ok": False, "reason": "big"}, 413)
+        ts = int(data.get("ts") or 0)
+        done = data.get("done") if isinstance(data.get("done"), dict) else {}
+        last = max(done.keys(), key=_lesson_key) if done else None
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                # более старая копия (с другого устройства) не затирает свежую
+                cur.execute("""
+                    INSERT INTO kv_progress (code_key, data, ts, done_n, last_lesson, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (code_key) DO UPDATE SET data = EXCLUDED.data, ts = EXCLUDED.ts,
+                        done_n = EXCLUDED.done_n, last_lesson = EXCLUDED.last_lesson, updated_at = NOW()
+                    WHERE kv_progress.ts <= EXCLUDED.ts
+                """, (k, txt, ts, len(done), last))
+                conn.commit()
+        return reply({"ok": True})
+    except Exception as e:
+        logger.error(f"kv save: {e}")
+        return reply({"ok": False, "reason": "server"}, 500)
+
+
+async def load_progress(request):
+    """POST /kv/load {code, dev} — при входе с телефона или компьютера всё возвращается."""
+    def reply(data, status=200):
+        return _cors(request, web.json_response(data, status=status))
+    d = await _body(request)
+    if not isinstance(d, dict):
+        return reply({"ok": False, "reason": "bad"}, 400)
+    try:
+        k = _auth(str(d.get("code") or "")[:40], str(d.get("dev") or "")[:80])
+        if not k:
+            return reply({"ok": False, "reason": "auth"}, 403)
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT data FROM kv_progress WHERE code_key = %s", (k,))
+                r = cur.fetchone()
+        return reply({"ok": True, "data": json.loads(r["data"]) if r else None})
+    except Exception as e:
+        logger.error(f"kv load: {e}")
+        return reply({"ok": False, "reason": "server"}, 500)
+
+
 def add_routes(app, get_conn, notify_admin, bot):
-    """Вызывается из dv_access.start_server: тот же веб-сервер, свой адрес /kv/check."""
+    """Вызывается из dv_access.start_server: тот же веб-сервер, адреса /kv/check, /kv/save, /kv/load."""
     global _get_conn, _notify, _bot
     _get_conn, _notify, _bot = get_conn, notify_admin, bot
     init_tables()
     app.router.add_post("/kv/check", check)
     app.router.add_route("OPTIONS", "/kv/check", options)
-    logger.info("✅ Вход в «Квантовый Взлёт» по кодам: /kv/check")
+    app.router.add_post("/kv/save", save_progress)
+    app.router.add_route("OPTIONS", "/kv/save", options)
+    app.router.add_post("/kv/load", load_progress)
+    app.router.add_route("OPTIONS", "/kv/load", options)
+    logger.info("✅ Вход в «Квантовый Взлёт» по кодам: /kv/check, домашки: /kv/save, /kv/load")
 
 
 # ---------------------------------------------------------------- команды Венеры
@@ -308,9 +419,94 @@ async def cmd_kvunblock(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"✅ Код {_norm(code)} снова открыт.")
 
 
+TEXT_NAMES = {"knot": "Игра «Распутай клубок» — где путаю роли", "scen": "Игра «Чей это сценарий» — новое решение",
+              "strah": "Игра «Отдать роду страхи» — что почувствовала", "final": "Моя динамика — что изменилось своими словами"}
+SPHERE_SHORT = ["Мама", "Папа", "Любовь к себе", "Партнёр и дети", "Деньги за месяц", "Злость, обида",
+                "Развитие", "Работа", "Здоровье", "Личный пункт"]
+
+
+def _fmt_d(s):
+    s = str(s or "")
+    return ".".join(reversed(s.split("-"))) if len(s) == 10 else s
+
+
+def _report(label, names, data, updated):
+    """Полный текст домашек одной ученицы — уходит Венере файлом."""
+    out = [f"КВАНТОВЫЙ ВЗЛЁТ · домашние задания · {label or names or 'ученица'}",
+           f"Сохранено: {updated:%d.%m.%Y %H:%M} (UTC) · начало курса: {_fmt_d(data.get('start'))}", ""]
+    done = data.get("done") or {}
+    out.append(f"Пройдено уроков: {len(done)}" + (f" · последний: {max(done, key=_lesson_key)}" if done else ""))
+    out.append(f"Дней с занятиями: {len(data.get('days') or [])}")
+    scores = data.get("scores") or []
+    if scores:
+        out += ["", "ОЦИФРОВКА ЖИЗНИ (1–10)"]
+        own = (data.get("own") or "").strip()
+        for i, nm in enumerate(SPHERE_SHORT):
+            nm = own if i == 9 and own else nm
+            vals = " → ".join(str(s["v"][i]) for s in scores if isinstance(s.get("v"), list) and len(s["v"]) > i)
+            out.append(f"  {nm}: {vals}")
+        out.append("  Даты: " + ", ".join(_fmt_d(s.get("d")) for s in scores))
+    texts = data.get("texts") or {}
+    dz = sorted(((int(k[2:]), v) for k, v in texts.items() if k.startswith("dz") and k[2:].isdigit()), key=lambda x: x[0])
+    for n, v in dz:
+        if str(v).strip():
+            out += ["", f"── ДЗ {n} ──", str(v).strip()]
+    for k, v in texts.items():
+        if not (k.startswith("dz") and k[2:].isdigit()) and str(v).strip():
+            out += ["", f"── {TEXT_NAMES.get(k, k)} ──", str(v).strip()]
+    return "\n".join(out)
+
+
+async def cmd_kvdz(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/kvdz — все ученицы и где они; /kvdz KV-XXXX или /kvdz Имя — домашки ученицы файлом."""
+    if not _is_admin(update):
+        return
+    q = " ".join(context.args).strip() if context.args else ""
+    with _get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT p.code_key, p.data, p.done_n, p.last_lesson, p.updated_at, c.label,
+                       (SELECT string_agg(DISTINCT d.name, ', ') FROM kv_devices d WHERE d.code_key = p.code_key) AS names
+                FROM kv_progress p LEFT JOIN kv_codes c ON c.code_key = p.code_key
+                ORDER BY p.updated_at DESC
+            """)
+            rows = cur.fetchall()
+    if not rows:
+        await update.message.reply_text("Пока ни одна ученица не сохраняла домашки.")
+        return
+    if not q:
+        lines = [f"📚 Домашки КВ — учениц: {len(rows)}"]
+        for r in rows[:60]:
+            who = r["label"] or r["names"] or "без имени"
+            lines.append(f"• {who} — уроков {r['done_n']}, последний {r['last_lesson'] or '—'}, "
+                         f"заходила {r['updated_at']:%d.%m %H:%M}")
+        lines.append("\nДомашки одной ученицы: /kvdz Имя  или  /kvdz KV-XXXX")
+        await update.message.reply_text("\n".join(lines))
+        return
+    if _norm(q).startswith("KV-"):
+        f = _find(q)
+        found = [r for r in rows if f and r["code_key"] == f["code_key"]]
+    else:
+        ql = q.lower()
+        found = [r for r in rows if ql in (r["label"] or "").lower() or ql in (r["names"] or "").lower()]
+    if not found:
+        await update.message.reply_text(f"Не нашла домашки по «{q}». Список всех: /kvdz")
+        return
+    if len(found) > 1:
+        await update.message.reply_text("Нашлось несколько учениц:\n" + "\n".join(
+            f"• {r['label'] or r['names']} — уроков {r['done_n']}" for r in found[:20]) + "\nУточните имя или пришлите код.")
+        return
+    r = found[0]
+    text = _report(r["label"], r["names"], json.loads(r["data"]), r["updated_at"])
+    who = (r["label"] or r["names"] or "uchenitsa").replace(" ", "_")[:30]
+    await update.message.reply_document(document=io.BytesIO(text.encode("utf-8")), filename=f"KV_domashki_{who}.txt",
+                                        caption=f"📚 {r['label'] or r['names']} · уроков {r['done_n']} · последний {r['last_lesson'] or '—'}")
+
+
 def register(app, get_conn):
     global _get_conn
     _get_conn = get_conn
     for name, fn in (("kvstart", cmd_kvstart), ("kvcode", cmd_kvcode), ("kvup", cmd_kvup), ("kvinfo", cmd_kvinfo),
-                     ("kvreset", cmd_kvreset), ("kvblock", cmd_kvblock), ("kvunblock", cmd_kvunblock)):
+                     ("kvreset", cmd_kvreset), ("kvblock", cmd_kvblock), ("kvunblock", cmd_kvunblock),
+                     ("kvdz", cmd_kvdz)):
         app.add_handler(CommandHandler(name, fn))
