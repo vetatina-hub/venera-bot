@@ -12,6 +12,7 @@ kv_access.py — вход в «Квантовый Взлёт» по личном
 Команды только для Венеры (@vetatina):
     /kvstart Имя     — код на «Старт» (модули 1–2 + первый урок «Мама»)
     /kvcode Имя      — код на весь курс
+    /kvadmin         — код админа для Венеры: в курсе открыто всё сразу (для проверки)
     /kvup KV-XXXX    — перевести код со «Старта» на весь курс (после доплаты; курс откроется сам)
     /kvinfo KV-XXXX  — кто и на скольких устройствах открыл код
     /kvreset KV-XXXX — освободить устройства (ученица сменила телефон)
@@ -43,7 +44,8 @@ ORIGINS = {"https://vetatina-hub.github.io"}
 FAIL_LIMIT = 15
 LIMIT_NOTIFY_EVERY = 3600
 LOOKALIKE = str.maketrans("АВЕКМНОРСТХУЗ", "ABEKMHOPCTXY3")
-TIER_NAME = {"start": "Старт", "full": "весь курс"}
+TIER_NAME = {"start": "Старт", "full": "весь курс", "admin": "админ (всё открыто)"}
+ADMIN_DEVICES = 5  # код админа Венеры: телефон, компьютер и запасные
 
 _get_conn = None
 _notify = None
@@ -55,7 +57,7 @@ _limit_told = {}
 def _keys(tier):
     s = os.environ.get("KV_KEY_START", "").strip()
     f = os.environ.get("KV_KEY_FULL", "").strip()
-    return {"start": s, "full": f if tier == "full" else ""}
+    return {"start": s, "full": f if tier in ("full", "admin") else ""}
 
 
 def _norm(code: str) -> str:
@@ -178,11 +180,12 @@ async def check(request):
                 if dev in devices:
                     cur.execute("UPDATE kv_devices SET last_at = NOW() WHERE code_key = %s AND device = %s", (k, dev))
                     conn.commit()
-                elif len(devices) < MAX_DEVICES:
+                elif len(devices) < (ADMIN_DEVICES if tier == "admin" else MAX_DEVICES):
                     cur.execute("INSERT INTO kv_devices (code_key, device, name) VALUES (%s, %s, %s)", (k, dev, name))
                     conn.commit()
+                    lim = ADMIN_DEVICES if tier == "admin" else MAX_DEVICES
                     await _tell(f"✨ Вход в «Квантовый Взлёт» ({TIER_NAME.get(tier, tier)}): {name or 'без имени'}, "
-                                f"код {_norm(code)}, устройство {len(devices) + 1} из {MAX_DEVICES}")
+                                f"код {_norm(code)}, устройство {len(devices) + 1} из {lim}")
                 else:
                     now = time.time()
                     if now - _limit_told.get(k, 0) > LIMIT_NOTIFY_EVERY:
@@ -322,6 +325,13 @@ async def _new(update, context, tier):
         with conn.cursor() as cur:
             cur.execute("INSERT INTO kv_codes (code_key, label, tier) VALUES (%s, %s, %s)", (_key(code), label, tier))
             conn.commit()
+    if tier == "admin":
+        await update.message.reply_text(
+            f"🔑 Ваш код админа{(' (' + label + ')') if label else ''}:\n\n{code}\n\n"
+            f"По нему в курсе открыто всё сразу: все модули, уроки и игры — для проверки.\n"
+            f"Работает на {ADMIN_DEVICES} устройствах. Ученицам этот код не отправляйте.\n"
+            f"Закрыть код: /kvblock {code}")
+        return
     what = "«Старт» (модули 1–2 и первый урок «Мама»)" if tier == "start" else "весь курс"
     await update.message.reply_text(
         f"✅ Код на {what}{(' для ' + label) if label else ''}:\n\n{code}\n\n"
@@ -336,6 +346,10 @@ async def cmd_kvstart(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_kvcode(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _new(update, context, "full")
+
+
+async def cmd_kvadmin(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _new(update, context, "admin")
 
 
 async def _code_arg(update, context, cmd):
@@ -508,5 +522,5 @@ def register(app, get_conn):
     _get_conn = get_conn
     for name, fn in (("kvstart", cmd_kvstart), ("kvcode", cmd_kvcode), ("kvup", cmd_kvup), ("kvinfo", cmd_kvinfo),
                      ("kvreset", cmd_kvreset), ("kvblock", cmd_kvblock), ("kvunblock", cmd_kvunblock),
-                     ("kvdz", cmd_kvdz)):
+                     ("kvdz", cmd_kvdz), ("kvadmin", cmd_kvadmin)):
         app.add_handler(CommandHandler(name, fn))
