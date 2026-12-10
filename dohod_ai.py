@@ -35,6 +35,9 @@ _client = None
 _by_dev = {}      # dev -> сколько подборов
 _by_ip = {}       # ip -> [время, ...]
 _day = {"d": "", "n": 0}
+_get_conn = None
+EVENTS = ("open", "ai", "tpl", "buy", "locked")
+ADMIN_USERNAME = "vetatina"
 
 SYSTEM = """Ты помощник по поиску дохода в мини-курсе Венеры Татиной «Новый доход за 7 дней».
 Человек живёт в Казахстане (если не указал другое). Это может быть женщина или мужчина.
@@ -210,8 +213,97 @@ async def options(request):
     return _cors(request, web.Response(status=204))
 
 
-def add_routes(app):
-    """Вызывается из dv_access.start_server: тот же веб-сервер, адрес /dohod/ideas."""
+def add_routes(app, get_conn=None):
+    """Вызывается из dv_access.start_server: тот же веб-сервер, адреса /dohod/ideas и /dohod/ev."""
+    global _get_conn
+    if get_conn:
+        _get_conn = get_conn
+    try:
+        _init_tables()
+    except Exception as e:
+        logger.error(f"dohod tables: {e}")
     app.router.add_post("/dohod/ideas", ideas)
     app.router.add_route("OPTIONS", "/dohod/ideas", options)
+    app.router.add_post("/dohod/ev", event)
+    app.router.add_route("OPTIONS", "/dohod/ev", options)
     logger.info(f"✅ Мини-курс «Новый доход»: /dohod/ideas (нейросеть {'включена' if os.environ.get('ANTHROPIC_API_KEY') else 'выключена — нет ключа'})")
+
+
+# ---------------------------------------------------------------- счётчик: кто открыл, кто получил идеи, кто нажал «Хочу весь курс»
+def _init_tables():
+    if not _get_conn:
+        return
+    with _get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS dohod_ev (
+                    dev TEXT NOT NULL,
+                    ev TEXT NOT NULL,
+                    at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+                    PRIMARY KEY (dev, ev)
+                )
+            """)
+            conn.commit()
+
+
+def _log(dev: str, ev: str):
+    """Каждое событие считается один раз на телефон."""
+    if not _get_conn or not dev or ev not in EVENTS:
+        return
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("INSERT INTO dohod_ev (dev, ev) VALUES (%s, %s) ON CONFLICT DO NOTHING", (dev[:64], ev))
+                conn.commit()
+    except Exception as e:
+        logger.error(f"dohod log: {e}")
+
+
+async def event(request):
+    try:
+        body = await request.json()
+    except Exception:
+        return _cors(request, web.json_response({"ok": False}, status=400))
+    _log(str(body.get("dev", "")), str(body.get("e", "")))
+    return _cors(request, web.json_response({"ok": True}))
+
+
+def _counts(where: str = ""):
+    with _get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT ev, COUNT(*) FROM dohod_ev {where} GROUP BY ev")
+            return dict(cur.fetchall())
+
+
+async def cmd_dohod(update, context):
+    u = update.effective_user
+    if not (u and u.username and u.username.lower() == ADMIN_USERNAME):
+        return
+    try:
+        rows = [("Всего", _counts()), ("За 7 дней", _counts("WHERE at > NOW() - INTERVAL '7 days'")),
+                ("Сегодня", _counts("WHERE at::date = NOW()::date"))]
+    except Exception as e:
+        await update.message.reply_text(f"Не получилось посчитать: {e}")
+        return
+    lines = ["🎁 Мини-курс «Новый доход за 7 дней»", ""]
+    for name, c in rows:
+        opened = c.get("open", 0)
+        ideas = c.get("ai", 0) + c.get("tpl", 0)
+        buy = c.get("buy", 0)
+        conv = f" ({round(buy * 100 / opened)}% от открывших)" if opened else ""
+        lines += [f"<b>{name}</b>",
+                  f"👀 Открыли по ссылке: {opened}",
+                  f"💡 Получили идеи: {ideas} (нейросеть {c.get('ai', 0)}, шаблоны {c.get('tpl', 0)})",
+                  f"💚 Нажали «Хочу весь курс»: {buy}{conv}",
+                  f"🔒 Открыли без ключа: {c.get('locked', 0)}", ""]
+    lines.append("Нейросеть: " + ("включена ✅" if os.environ.get("ANTHROPIC_API_KEY") else "выключена, работают шаблоны"))
+    lines.append(f"Подборов нейросетью сегодня: {_day['n'] if _day['d'] == time.strftime('%Y-%m-%d') else 0} из {DAILY_MAX}")
+    await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+
+def register(app, get_conn):
+    """Вызывается из bot.py: команда /dohod для Венеры."""
+    global _get_conn
+    _get_conn = get_conn
+    from telegram.ext import CommandHandler
+    app.add_handler(CommandHandler("dohod", cmd_dohod))
