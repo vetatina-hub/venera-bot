@@ -1863,6 +1863,13 @@ def main():
     except Exception as _e:
         logger.error(f"kv_access не загружен: {_e}")
 
+    # ✅ Мини-курс «Новый доход»: /dohod — сколько открыли, получили идеи, нажали «Хочу весь курс» (код — в dohod_ai.py)
+    try:
+        import dohod_ai
+        dohod_ai.register(app, get_conn)
+    except Exception as _e:
+        logger.error(f"dohod_ai не загружен: {_e}")
+
     # ✅ Учёт оплат КВ: /start50, /kvpaid, /kvfull, /kv (весь код — в kv_track.py)
     kv_ok = False
     if kv_track:
