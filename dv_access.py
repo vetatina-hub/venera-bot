@@ -241,6 +241,11 @@ async def start_server(bot, get_conn, notify_admin):
         kv_access.add_routes(app, get_conn, notify_admin, bot)
     except Exception as e:
         logger.error(f"kv_access: {e}")
+    try:  # мини-курс «Новый доход за 7 дней»: подбор идей нейросетью, адрес /dohod/ideas
+        import dohod_ai
+        dohod_ai.add_routes(app)
+    except Exception as e:
+        logger.error(f"dohod_ai: {e}")
     _runner = web.AppRunner(app)
     await _runner.setup()
     port = int(os.environ.get("PORT", "8080"))
